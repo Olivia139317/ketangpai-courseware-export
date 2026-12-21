@@ -1,0 +1,18 @@
+[
+  {
+    "seq": 1,
+    "title": "第1讲 示例标题",
+    "furl": "http://example-bucket.oss-cn-hangzhou.aliyuncs.com/path/courseware/sample.pptx?OSSAccessKeyId=EXAMPLE&Expires=0000000000&Signature=EXAMPLE",
+    "pages": 27,
+    "W": 1219,
+    "H": 686
+  },
+  {
+    "seq": 2,
+    "title": "第2讲 示例标题（4:3 课件）",
+    "furl": "http://example-bucket.oss-cn-hangzhou.aliyuncs.com/path/courseware/sample2.pptx?OSSAccessKeyId=EXAMPLE&Expires=0000000000&Signature=EXAMPLE",
+    "pages": 12,
+    "W": 914,
+    "H": 686
+  }
+]

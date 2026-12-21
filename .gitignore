@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 运行时临时文件（截图、报告、原图缓存）
+.render_tmp/
+.fetch_tmp/
+*.log
+
+# 导出的成品，不要提交进仓库
+*.pdf
+逐页原图/
+
+# 含签名 URL 的真实清单，勿提交（用 examples/ 里的示例）
+courses.json
+answers.json
+collected.json
+
+# 系统
+.DS_Store
+Thumbs.db

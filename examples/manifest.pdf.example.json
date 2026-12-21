@@ -1,0 +1,10 @@
+[
+  {
+    "name": "答案（第4讲）",
+    "furl": "http://example-bucket.oss-cn-hangzhou.aliyuncs.com/path/answers/sample.pdf?OSSAccessKeyId=EXAMPLE&Expires=0000000000&Signature=EXAMPLE"
+  },
+  {
+    "name": "答案（第5讲）",
+    "plugin": "https://w.ketangpai.com/example-plugin-page"
+  }
+]
