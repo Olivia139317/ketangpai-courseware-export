@@ -20,6 +20,7 @@ import argparse
 import glob
 import json
 import os
+import re
 import sys
 
 try:
@@ -79,14 +80,25 @@ def main():
         return 1
 
     rows, bad = [], []
+    matched = set()
     for f in files:
         name = os.path.splitext(os.path.basename(f))[0]
         exp = expect.get(name)
+        if exp is None:
+            # 允许文件名带 "01_" 这类序号前缀
+            stem = re.sub(r"^\d+[_\-\s]*", "", name)
+            for k in expect:
+                if k == stem or name.endswith(k):
+                    exp, matched = expect[k], matched | {k}
+                    break
+        else:
+            matched.add(name)
         r = check_one(f, exp, args.blank_kb * 1024)
         rows.append((name, r, exp))
         if r["problems"]:
             bad.append((name, r["problems"]))
 
+    unmatched = [k for k in expect if k not in matched]
     print("文件名 | 页数 | 应有 | 页面尺寸 | 异常")
     for name, r, exp in rows:
         print("%s | %d | %s | %s | %s"
@@ -94,12 +106,17 @@ def main():
                  " / ".join("%dx%d" % s for s in r["sizes"]), "；".join(r["problems"]) or "无"))
     print("-" * 56)
     print("共 %d 个文件、%d 页；异常 %d 个" % (len(rows), sum(r["pages"] for _, r, _ in rows), len(bad)))
+    if unmatched:
+        # 清单条目找不到对应文件时，页数其实没被校验，必须说出来
+        print("清单中未匹配到文件（这些条目未做页数校验）：")
+        for k in unmatched:
+            print("  - %s（应有 %d 页）" % (k, expect[k]))
     if bad:
         print("存在问题：")
         for name, probs in bad:
             print("  - %s：%s" % (name, "；".join(probs)))
         return 1
-    return 0
+    return 0 if not unmatched else 1
 
 
 if __name__ == "__main__":

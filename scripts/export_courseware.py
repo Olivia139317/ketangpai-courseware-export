@@ -29,7 +29,9 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -43,6 +45,9 @@ except ImportError:
 
 ILLEGAL_CHARS = re.compile(r'[\\/:*?"<>|]')
 FALLBACK_SUFFIX = re.compile(r'[-_\s]*[（(]?\s*副本\s*[）)]?\s*$')
+WIN_RESERVED = ({"CON", "PRN", "AUX", "NUL"}
+                | {"COM%d" % i for i in range(1, 10)}
+                | {"LPT%d" % i for i in range(1, 10)})
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -55,7 +60,10 @@ HEADERS = {
 def clean_name(name: str) -> str:
     name = ILLEGAL_CHARS.sub(" ", name or "")
     name = re.sub(r"\s+", " ", name).strip()
-    return name.strip(" .")
+    name = name.strip(" .")
+    if name.split(".")[0].upper() in WIN_RESERVED:   # Windows 保留名不能作文件名
+        name = "_" + name
+    return name or "未命名"
 
 
 def clean_en(title_en: str) -> str:
@@ -130,29 +138,30 @@ def export_one(item, args, failures):
     if args.keep_originals:
         img_dir = os.path.join(args.outdir, args.original_subdir,
                                f"{seq:02d}_{cn or en}")
-        os.makedirs(img_dir, exist_ok=True)
+    work_dir = img_dir or os.path.join(tempfile.gettempdir(), "ketangpai_export",
+                                       f"{seq:02d}_{os.getpid()}")
+    if os.path.isdir(work_dir):
+        shutil.rmtree(work_dir, ignore_errors=True)
+    os.makedirs(work_dir, exist_ok=True)
 
     jobs = []
     for p in sorted(pages):
-        dest = (os.path.join(img_dir, f"slide_{p:02d}.png")
-                if img_dir else os.devnull)
-        jobs.append((seq, p, pages[p], dest, bool(img_dir)))
+        dest = os.path.join(work_dir, f"slide_{p:02d}.png")
+        jobs.append((seq, p, pages[p], dest, True))
 
     with ThreadPoolExecutor(max_workers=args.threads) as ex:
         for r in ex.map(fetch_one, jobs):
             if r[3]:
                 failures.append(f"讲{seq} 第{r[1]}页下载失败: {r[3]}")
 
-    # 合成 PDF
+    # 合成 PDF：统一从落盘的原图读，避免 --no-originals 时二次请求
     imgs = []
     try:
         for p in sorted(pages):
-            if img_dir:
-                im = Image.open(os.path.join(img_dir, f"slide_{p:02d}.png"))
-            else:
-                # 不落盘原图时直接从 URL 打开（内存）
-                im = Image.open(urllib.request.urlopen(
-                    urllib.request.Request(pages[p], headers=HEADERS), timeout=25))
+            path = os.path.join(work_dir, f"slide_{p:02d}.png")
+            if not valid_image(path):
+                raise RuntimeError(f"讲{seq} 第{p}页原图缺失或无效，无法合成：{path}")
+            im = Image.open(path)
             if im.mode in ("RGBA", "LA", "P"):
                 im = im.convert("RGBA")
                 bg = Image.new("RGB", im.size, (255, 255, 255))
@@ -161,8 +170,12 @@ def export_one(item, args, failures):
             else:
                 im = im.convert("RGB")
             imgs.append(im)
+        if not imgs:
+            raise RuntimeError(f"讲{seq} 没有可用的页面")
         pdf_path = os.path.join(args.outdir, book_name + ".pdf")
         os.makedirs(args.outdir, exist_ok=True)
+        if os.path.exists(pdf_path) and not args.overwrite:
+            raise RuntimeError(f"讲{seq} 目标已存在且未加 --overwrite：{pdf_path}")
         imgs[0].save(pdf_path, "PDF", resolution=110.0,
                      save_all=True, append_images=imgs[1:])
         pdf_pages = count_pdf_pages(pdf_path) if args.verify else len(imgs)
@@ -174,6 +187,8 @@ def export_one(item, args, failures):
     finally:
         for im in imgs:
             im.close()
+        if not args.keep_originals:
+            shutil.rmtree(work_dir, ignore_errors=True)
 
 
 def main():
@@ -187,6 +202,7 @@ def main():
                     help="只合成 PDF，不保存逐页原图")
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--verify", action="store_true", help="生成后正则核对 PDF 页数")
+    ap.add_argument("--overwrite", action="store_true", help="允许覆盖已存在的同名 PDF")
     args = ap.parse_args()
 
     with open(args.manifest, "r", encoding="utf-8") as f:

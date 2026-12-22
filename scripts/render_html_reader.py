@@ -55,6 +55,22 @@ MAX_CLICKS = 40                      # 单页最多点多少次「下一个动�
 SIDE_1X, BOTTOM_1X = 15, 35          # 仅在自动识别失败时兜底
 
 
+WIN_RESERVED = ({"CON", "PRN", "AUX", "NUL"}
+                | {"COM%d" % i for i in range(1, 10)}
+                | {"LPT%d" % i for i in range(1, 10)})
+
+
+def safe_filename(name):
+    """清掉 Windows 非法字符，并处理结尾的点/空格与保留名。"""
+    s = "".join(" " if ch in '\\/:*?"<>|' else ch for ch in name).strip()
+    s = s.rstrip(" .")
+    if not s:
+        s = "未命名"
+    if s.split(".")[0].upper() in WIN_RESERVED:
+        s = "_" + s
+    return s
+
+
 def format_name(tpl, seq, title):
     """支持 {title} / {seq} / {seq:02d}；标题含花括号时也不会炸。"""
     s = tpl.replace("{seq:02d}", "%02d" % seq).replace("{seq}", str(seq))
@@ -187,6 +203,12 @@ def render_one(course, port, args, chrome):
     W = int(course.get("W") or DEFAULT_W)
     H = int(course.get("H") or DEFAULT_H)
 
+    name = safe_filename(format_name(args.name_template, course["seq"], title))
+    outp = os.path.join(args.outdir, name + ".pdf")
+    if os.path.exists(outp) and not args.overwrite:
+        # 同名时静默覆盖会让两讲互相顶掉，宁可中止也不猜
+        raise RuntimeError("目标已存在且未加 --overwrite，已中止：%s" % outp)
+
     slug = "%02d" % course["seq"]
     png_dir = os.path.join(args.tmp, "png", slug)
     if os.path.isdir(png_dir):
@@ -261,16 +283,19 @@ def render_one(course, port, args, chrome):
         if not saved:
             raise RuntimeError("没有截到任何页面")
 
-        # 统一裁剪框（同一讲所有页共用，保证 PDF 每页尺寸一致）
-        samples = sorted({1, max(1, saved // 2), saved})
-        probe = os.path.join(png_dir, "%03d.png" % samples[0])
+        # 统一裁剪框：逐页识别后取并集，保证任何一页的内容都不会被裁掉
+        probe = os.path.join(png_dir, "001.png")
         pw, ph = Image.open(probe).size
         fallback = (SIDE_1X * args.scale, 0,
                     pw - SIDE_1X * args.scale, ph - BOTTOM_1X * args.scale)
-        boxes = [detect_box(os.path.join(png_dir, "%03d.png" % n), None) for n in samples]
-        boxes = [b for b in boxes if b]
+        boxes = []
+        for n in range(1, saved + 1):
+            b = detect_box(os.path.join(png_dir, "%03d.png" % n), None)
+            if b:
+                boxes.append(b)
         if boxes:
-            box = tuple(int(sorted(b[i] for b in boxes)[len(boxes) // 2]) for i in range(4))
+            box = (max(0, min(b[0] for b in boxes)), max(0, min(b[1] for b in boxes)),
+                   min(pw, max(b[2] for b in boxes)), min(ph, max(b[3] for b in boxes)))
         else:
             box = fallback
 
@@ -279,14 +304,10 @@ def render_one(course, port, args, chrome):
             im = Image.open(os.path.join(png_dir, "%03d.png" % n)).convert("RGB")
             imgs.append(im.crop(box))
 
-        name = format_name(args.name_template, course["seq"], title)
-        for ch in '\\/:*?"<>|':
-            name = name.replace(ch, " ")
-        outp = os.path.join(args.outdir, name + ".pdf")
         imgs[0].save(outp, "PDF", save_all=True, append_images=imgs[1:], resolution=200.0)
 
         if args.keep_originals:
-            keep_dir = os.path.join(args.outdir, args.original_subdir, title)
+            keep_dir = os.path.join(args.outdir, args.original_subdir, name)
             os.makedirs(keep_dir, exist_ok=True)
             for n, im in enumerate(imgs, 1):
                 im.save(os.path.join(keep_dir, "slide_%03d.png" % n))
@@ -341,6 +362,7 @@ def main():
     ap.add_argument("--keep-originals", dest="keep_originals", action="store_true", default=True)
     ap.add_argument("--no-originals", dest="keep_originals", action="store_false")
     ap.add_argument("--original-subdir", default="逐页原图")
+    ap.add_argument("--overwrite", action="store_true", help="允许覆盖已存在的同名 PDF")
     args = ap.parse_args()
 
     args.tmp = args.tmp or os.path.join(tempfile.gettempdir(), "ketangpai_render")

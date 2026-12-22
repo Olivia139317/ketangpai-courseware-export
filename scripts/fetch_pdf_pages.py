@@ -14,7 +14,9 @@ furl 从阅读器地址 ?furl= 或课件插件页 HTML 里的 furl=... 取，不
 
 依赖：Pillow。用法：
     python fetch_pdf_pages.py --manifest manifest.json --outdir "<输出目录>"
-manifest 每项：{"name": "答案（第4讲）", "furl": "http://...pptx?..."}  或  {"name": ..., "plugin": "<插件页 URL>"}
+manifest 每项：{"name": "答案（第4讲）", "furl": "http://...pdf?..."}  或  {"name": ..., "plugin": "<插件页 URL>"}
+注意：plugin 方式需要浏览器登录态（cookie），纯 urllib 请求通常会跳登录；
+      能拿到 furl 时优先直接给 furl，plugin 只作兜底。
 """
 import argparse
 import base64
@@ -54,6 +56,22 @@ def furl_from_plugin(plugin_url):
     if not m:
         raise RuntimeError("插件页里找不到 furl")
     return m.group(1).replace("&amp;", "&")
+
+
+WIN_RESERVED = ({"CON", "PRN", "AUX", "NUL"}
+                | {"COM%d" % i for i in range(1, 10)}
+                | {"LPT%d" % i for i in range(1, 10)})
+
+
+def safe_filename(name):
+    """清掉 Windows 非法字符，并处理结尾的点/空格与保留名。"""
+    s = "".join(" " if ch in '\\/:*?"<>|' else ch for ch in name).strip()
+    s = s.rstrip(" .")
+    if not s:
+        s = "未命名"
+    if s.split(".")[0].upper() in WIN_RESERVED:
+        s = "_" + s
+    return s
 
 
 def fetch_one(item, args):
@@ -100,14 +118,14 @@ def fetch_one(item, args):
             im = im.convert("RGB")
         pil.append(im)
 
-    safe = name
-    for ch in '\\/:*?"<>|':
-        safe = safe.replace(ch, " ")
+    safe = safe_filename(name)
     outp = os.path.join(args.outdir, safe + ".pdf")
+    if os.path.exists(outp) and not args.overwrite:
+        raise RuntimeError("目标已存在且未加 --overwrite，已中止：%s" % outp)
     pil[0].save(outp, "PDF", save_all=True, append_images=pil[1:], resolution=200.0)
 
     if args.keep_originals:
-        keep_dir = os.path.join(args.outdir, args.original_subdir, name)
+        keep_dir = os.path.join(args.outdir, args.original_subdir, safe)
         os.makedirs(keep_dir, exist_ok=True)
         for n, im in enumerate(pil, 1):
             im.save(os.path.join(keep_dir, "page_%03d.png" % n))
@@ -129,6 +147,7 @@ def main():
     ap.add_argument("--keep-originals", dest="keep_originals", action="store_true", default=True)
     ap.add_argument("--no-originals", dest="keep_originals", action="store_false")
     ap.add_argument("--original-subdir", default="逐页原图")
+    ap.add_argument("--overwrite", action="store_true", help="允许覆盖已存在的同名 PDF")
     args = ap.parse_args()
 
     args.tmp = args.tmp or os.path.join(tempfile.gettempdir(), "ketangpai_fetch")
