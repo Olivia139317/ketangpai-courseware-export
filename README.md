@@ -66,6 +66,7 @@ python scripts/verify_pdfs.py --dir ./output --manifest manifest.json
 
 ## 说明与限制
 
+- 需要能操作浏览器的 AI 才能跑通，例如豆包电脑版的工作模式、Manus、ChatGPT 的 Agent 模式、Claude 的 computer use；只用聊天窗口拿不到你的登录状态，会卡在读取课件这一步。
 - 产出是图片版 PDF，没有文字层，不能选中和搜索。
 - 渲染截图需要把每张幻灯片完整显示出来，因此速度约为每分钟 16 页。
 - 目标文件已存在时默认中止，不会静默覆盖；确认要覆盖请加 `--overwrite`。
